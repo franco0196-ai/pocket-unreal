@@ -1,3 +1,3 @@
 { "FileVersion": 3, "EngineAssociation": "", "Category": "", "Description": "",
   "Plugins": [ { "Name": "PythonScriptPlugin", "Enabled": true }, { "Name": "EditorScriptingUtilities", "Enabled": true },
-    { "Name": "MetaHumanCharacter", "Enabled": true }, { "Name": "MetaHumanSDK", "Enabled": true }, { "Name": "HairStrands", "Enabled": true } ] }
+    { "Name": "MetaHumanCharacter", "Enabled": true }, { "Name": "MetaHumanSDK", "Enabled": true }, { "Name": "GeometryScripting", "Enabled": true }, { "Name": "HairStrands", "Enabled": true } ] }

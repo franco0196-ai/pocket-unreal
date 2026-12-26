@@ -57,11 +57,14 @@ jobs:
         run: |
           sudo chown -R "$USER" out 2>/dev/null || true
           [ -d out ] || exit 0
-          tar czf r.tgz out && openssl cms -encrypt -aes256 -binary -stream -in r.tgz -outform DER -out result.locked lock.pem && rm r.tgz && ls -la result.locked
+          du -sh out/*/* | sort -h | tail -20; tar cf - out | xz -T0 -4 > r.tgz && openssl cms -encrypt -aes256 -binary -stream -in r.tgz -outform DER -out result.locked lock.pem && rm r.tgz && ls -la result.locked
       - name: Save the locked results
         if: always()
         run: |
           [ -f result.locked ] || exit 0
           rm -rf /tmp/r && mkdir /tmp/r && split -b 45m -d result.locked /tmp/r/result.locked. && cd /tmp/r
-          git init -q -b results && git add . && git -c user.name=run -c user.email=run@localhost commit -qm "Locked results of run $GITHUB_RUN_ID"
-          git push -q -f "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY" results
+          git init -q -b results; git config user.name run; git config user.email run@localhost; F=-f
+          for f in result.locked.*; do
+            git add "$f"; git commit -qm "Locked results of run $GITHUB_RUN_ID"
+            timeout 300 git push -q $F "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY" results; F=
+          done; ls -la
