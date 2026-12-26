@@ -1,0 +1,49 @@
+name: Make person
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["run/request.json"]
+permissions:
+  contents: read
+concurrency: { group: person, cancel-in-progress: true }
+jobs:
+  person:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+      - name: Make room
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache /usr/local/share/boost /usr/local/.ghcup /usr/share/swift
+          sudo docker image prune -af >/dev/null; sudo swapoff -a || true; sudo rm -f /mnt/swapfile
+          BEST=/; [ "$(df --output=avail -k /mnt | tail -1)" -gt "$(df --output=avail -k / | tail -1)" ] && BEST=/mnt
+          sudo systemctl stop docker docker.socket; sudo mkdir -p "$BEST/docker-data"
+          echo "{\"data-root\": \"$BEST/docker-data\"}" | sudo tee /etc/docker/daemon.json; sudo systemctl start docker; df -h / /mnt
+      - name: Sign in to Epic's images and pick a version
+        env: { TOKEN: "${{ secrets.EPIC_TOKEN }}", WHO: "${{ github.repository_owner }}" }
+        run: |
+          [ -n "$TOKEN" ] || { echo "::error::The EPIC_TOKEN secret is missing"; exit 1; }
+          echo "$TOKEN" | docker login ghcr.io -u "$WHO" --password-stdin || { echo "::error::Epic refused the token. Is the GitHub account linked to Epic, and the EpicGames invite accepted?"; exit 1; }
+          TAG=$(jq -r .tag run/request.json)
+          if [ "$TAG" = auto ]; then
+            for t in dev-slim-5.9.1 dev-slim-5.9.0 dev-slim-5.8.2 dev-slim-5.8.1 dev-slim-5.8.0 dev-slim-5.7.1 dev-slim-5.7.0; do
+              if docker manifest inspect "ghcr.io/epicgames/unreal-engine:$t" >/dev/null 2>&1; then echo "exists $t"; [ "$TAG" = auto ] && TAG=$t; else echo "none $t"; fi; done; fi
+          [ "$TAG" != auto ] || { echo "::error::No Unreal image found for this account"; exit 1; }
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+      - name: Download Unreal
+        run: docker pull -q "ghcr.io/epicgames/unreal-engine:$TAG" && docker logout ghcr.io && df -h / /mnt
+      - name: Make the person
+        continue-on-error: true
+        run: |
+          mkdir -p out && chmod -R a+rwX out project
+          docker run --rm --user root -e SIGNIN="$(jq -r .signin run/request.json)" -v "$PWD:/work" "ghcr.io/epicgames/unreal-engine:$TAG" bash /work/scripts/inside.sh
+      - name: Lock the results
+        if: always()
+        run: |
+          sudo chown -R "$USER" out 2>/dev/null || true
+          [ -d out ] || exit 0
+          tar czf r.tgz out && openssl cms -encrypt -aes256 -binary -stream -in r.tgz -outform DER -out result.locked lock.pem && rm r.tgz && ls -la result.locked
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: result, path: result.locked, retention-days: 3, if-no-files-found: warn }
