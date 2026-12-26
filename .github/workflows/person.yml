@@ -13,6 +13,27 @@ jobs:
     timeout-minutes: 340
     steps:
       - uses: actions/checkout@v4
+      - name: Check Epic access and pick a version
+        env: { TOKEN: "${{ secrets.EPIC_TOKEN }}", WHO: "${{ github.repository_owner }}" }
+        run: |
+          [ -n "$TOKEN" ] || { echo "::error::The EPIC_TOKEN secret is missing"; exit 1; }
+          IMG=epicgames/unreal-engine
+          echo "scopes: $(curl -sI -H "Authorization: Bearer $TOKEN" https://api.github.com/user | grep -i '^x-oauth-scopes' | cut -d: -f2-)"
+          curl -s -u "$WHO:$TOKEN" "https://ghcr.io/token?service=ghcr.io&scope=repository:$IMG:pull" > /tmp/t.json
+          B=$(jq -r '.token // empty' /tmp/t.json)
+          [ -n "$B" ] || { echo "::error::Registry said: $(jq -c '.errors' /tmp/t.json)"; exit 1; }
+          URL="https://ghcr.io/v2/$IMG/tags/list?n=1000"; : > /tmp/tags
+          while [ -n "$URL" ]; do
+            C=$(curl -s -D /tmp/h -o /tmp/l.json -w '%{http_code}' -H "Authorization: Bearer $B" "$URL")
+            [ "$C" = 200 ] || { echo "::error::Listing versions gave $C: $(jq -c '.errors' /tmp/l.json)"; exit 1; }
+            jq -r '.tags[]' /tmp/l.json >> /tmp/tags
+            N=$(grep -i '^link:' /tmp/h | sed -n 's/.*<\([^>]*\)>.*/\1/p'); URL=${N:+https://ghcr.io$N}
+          done
+          echo "versions found: $(wc -l < /tmp/tags)"; grep -E '^dev' /tmp/tags | sort -V | tail -40
+          TAG=$(jq -r .tag run/request.json)
+          [ "$TAG" != auto ] || TAG=$(grep -E '^dev-slim-5\.([7-9]|[1-9][0-9])\.[0-9]+$' /tmp/tags | sort -V | tail -1)
+          [ -n "$TAG" ] || { echo "::error::No version 5.7 or later in the list"; exit 1; }
+          echo "using $TAG"; echo "TAG=$TAG" >> "$GITHUB_ENV"
       - name: Make room
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache /usr/local/share/boost /usr/local/.ghcup /usr/share/swift
@@ -20,19 +41,12 @@ jobs:
           BEST=/; [ "$(df --output=avail -k /mnt | tail -1)" -gt "$(df --output=avail -k / | tail -1)" ] && BEST=/mnt
           sudo systemctl stop docker docker.socket; sudo mkdir -p "$BEST/docker-data"
           echo "{\"data-root\": \"$BEST/docker-data\"}" | sudo tee /etc/docker/daemon.json; sudo systemctl start docker; df -h / /mnt
-      - name: Sign in to Epic's images and pick a version
+      - name: Download Unreal
         env: { TOKEN: "${{ secrets.EPIC_TOKEN }}", WHO: "${{ github.repository_owner }}" }
         run: |
-          [ -n "$TOKEN" ] || { echo "::error::The EPIC_TOKEN secret is missing"; exit 1; }
-          echo "$TOKEN" | docker login ghcr.io -u "$WHO" --password-stdin || { echo "::error::Epic refused the token. Is the GitHub account linked to Epic, and the EpicGames invite accepted?"; exit 1; }
-          TAG=$(jq -r .tag run/request.json)
-          if [ "$TAG" = auto ]; then
-            for t in dev-slim-5.9.1 dev-slim-5.9.0 dev-slim-5.8.2 dev-slim-5.8.1 dev-slim-5.8.0 dev-slim-5.7.1 dev-slim-5.7.0; do
-              if docker manifest inspect "ghcr.io/epicgames/unreal-engine:$t" >/dev/null 2>&1; then echo "exists $t"; [ "$TAG" = auto ] && TAG=$t; else echo "none $t"; fi; done; fi
-          [ "$TAG" != auto ] || { echo "::error::No Unreal image found for this account"; exit 1; }
-          echo "TAG=$TAG" >> "$GITHUB_ENV"
-      - name: Download Unreal
-        run: docker pull -q "ghcr.io/epicgames/unreal-engine:$TAG" && docker logout ghcr.io && df -h / /mnt
+          echo "$TOKEN" | docker login ghcr.io -u "$WHO" --password-stdin
+          docker pull -q "ghcr.io/epicgames/unreal-engine:$TAG"; R=$?
+          docker logout ghcr.io; df -h / /mnt; exit $R
       - name: Make the person
         continue-on-error: true
         run: |
