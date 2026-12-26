@@ -11,12 +11,12 @@ B=$UE/Engine/Binaries/Linux; COMMON="-unattended -nosplash -NoSound -stdout -Ful
 # try <name> <seconds> <command...>: one way of starting Unreal, with its own folder of logs and files
 try() {
   N=$1; T=$2; shift 2; mkdir -p $O/$N; chmod -R a+rwX $O/$N
-  runuser -u ue4 -- env PERSON_OUT=$O/$N timeout -k 30 $T "$@" > $O/$N/unreal.log 2>&1; R=$?
+  runuser -u ue4 -- env PERSON_OUT=$O/$N PEOPLE="$PEOPLE" HAIR="$HAIR" timeout -k 30 $T "$@" > $O/$N/unreal.log 2>&1; R=$?
   echo "== $N: ended with $R, crashes $(grep -cE 'Fatal error|Unhandled Exception|Caught signal' $O/$N/unreal.log)"; cat $O/$N/steps.txt 2>/dev/null
   rm -rf /work/project/Content
 }
 P=/work/project/Person.uproject; S=/work/scripts/person.py
-try list 1500 $B/UnrealEditor-Cmd $P -run=pythonscript -script=/work/scripts/list.py -nullrhi $COMMON
-try noscreen 2400 $B/UnrealEditor-Cmd $P -nullrhi $COMMON -ExecutePythonScript=$S
-try drawn 6000 xvfb-run -a $B/UnrealEditor $P -vulkan -AllowCPUDevices -AllowSoftwareRendering -RenderOffscreen $COMMON -ExecutePythonScript=$S
+export PEOPLE=$(tr -d ' \n' < /work/run/people.txt) HAIR=$(tr -d ' \n' < /work/run/hair.txt)
+try person 9000 $B/UnrealEditor-Cmd $P -nullrhi $COMMON -ExecCmds="py $S"
+du -sh $O/person
 exit 0
