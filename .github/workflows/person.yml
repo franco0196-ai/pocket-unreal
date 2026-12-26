@@ -5,7 +5,7 @@ on:
     branches: [main]
     paths: ["run/request.json"]
 permissions:
-  contents: read
+  contents: write
 concurrency: { group: person, cancel-in-progress: true }
 jobs:
   person:
@@ -58,6 +58,10 @@ jobs:
           sudo chown -R "$USER" out 2>/dev/null || true
           [ -d out ] || exit 0
           tar czf r.tgz out && openssl cms -encrypt -aes256 -binary -stream -in r.tgz -outform DER -out result.locked lock.pem && rm r.tgz && ls -la result.locked
-      - uses: actions/upload-artifact@v4
+      - name: Save the locked results
         if: always()
-        with: { name: result, path: result.locked, retention-days: 3, if-no-files-found: warn }
+        run: |
+          [ -f result.locked ] || exit 0
+          rm -rf /tmp/r && mkdir /tmp/r && split -b 45m -d result.locked /tmp/r/result.locked. && cd /tmp/r
+          git init -q -b results && git add . && git -c user.name=run -c user.email=run@localhost commit -qm "Locked results of run $GITHUB_RUN_ID"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY" results
