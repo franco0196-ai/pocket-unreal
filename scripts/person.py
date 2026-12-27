@@ -6,7 +6,7 @@ import os, re, shutil, time, traceback
 import unreal
 
 OUT = os.environ["PERSON_OUT"]
-PEOPLE = sorted(f[:-7] for f in os.listdir(os.environ["PRESETS"]) if f.endswith(".uasset"))
+PEOPLE = [p for p in os.environ.get("PEOPLE", "").split(",") if p]
 # label, muscularity (-2.3 to 2.3), fat (-2.75 to 2.75)
 BODIES = [("-own", None, None), ("-fit", 0.6, -1.0)]
 LIB = unreal.EditorAssetLibrary
@@ -78,6 +78,7 @@ def extras():
     note("content.txt", "\n".join(f"{k} {p}" for p, k in found))
     yield 5
     n = 0
+    found.sort(key=lambda a: ("/Thumbnails/" in a[0], "GroomAssets" not in a[0]))
     for p, kind in found:
         if kind not in ("Texture2D", "StaticMesh", "SkeletalMesh"):
             continue
@@ -86,9 +87,9 @@ def extras():
         want = "/Thumbnails/" in p or ("DefaultGarment" in p and spent() < 1500) \
             or ("GroomAssets" in p and cards and spent() < 1300 and (parts[-2].startswith(("Eyebrows", "Eyelashes")) or HAIR_WANT.search(parts[-2]))) \
             or "/Textures/Eyelashes/" in p
-        if want:
+        if want and not os.path.exists(f"{OUT}/extras/{parts[-2]}/{parts[-1]}.png"):
             n += bool(attempt("extra-" + parts[-1], lambda: export(unreal.load_asset(p), "extras/" + parts[-2])))
-            if n % 40 == 0:
+            if n % 15 == 0:
                 unreal.SystemLibrary.collect_garbage()
                 yield 1
     say("extra files:", n, f"{spent():.0f} MB")
@@ -105,6 +106,9 @@ def cover(name):
             j = b.find(end, i)
             if j < 0:
                 break
+            if j - i < 5000 or j - i > 3e6 or (ext == "jpg" and b[i + 6:i + 10] != b"JFIF"):
+                i = b.find(sig, i + 3)
+                continue
             os.makedirs(OUT + "/covers", exist_ok=True)
             open(f"{OUT}/covers/{name}-{k}.{ext}", "wb").write(b[i:j + len(end)])
             k, i = k + 1, b.find(sig, j)
@@ -121,7 +125,6 @@ def person(name):
         say(name, "could not be opened")
         return
     yield 30
-    attempt(name + "-cover", lambda: cover(name))
     m = {str(b.get_editor_property("name")): b.get_editor_property("target_measurement") for b in SUB.get_body_constraints(c)}
     say(name, {k: round(m[k], 2) for k in ("Masculine/Feminine", "Height", "Muscularity", "Fat") if k in m})
     if m.get("Masculine/Feminine", 0) <= 0:
@@ -181,7 +184,11 @@ def everything():
         except Exception as e:
             say("problem:", name, type(e).__name__)
             note(f"problems/{name}.txt", traceback.format_exc())
-    yield from extras()
+    if not PEOPLE:
+        for f in sorted(os.listdir(os.environ["PRESETS"])):
+            if f.endswith(".uasset"):
+                attempt("cover-" + f, lambda: cover(f[:-7]))
+        yield from extras()
 
 
 work = everything()

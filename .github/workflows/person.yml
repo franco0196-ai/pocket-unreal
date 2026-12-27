@@ -66,5 +66,5 @@ jobs:
           git init -q -b "$OUTB"; git config user.name run; git config user.email run@localhost; F=-f
           for f in result.locked.*; do
             git add "$f"; git commit -qm "Locked results of run $GITHUB_RUN_ID"
-            timeout 300 git push -q $F "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY" results; F=
+            timeout 300 git push -q $F "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY" "$OUTB"; F=
           done; ls -la

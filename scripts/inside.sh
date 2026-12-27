@@ -11,7 +11,7 @@ B=$UE/Engine/Binaries/Linux; COMMON="-unattended -nosplash -NoSound -stdout -Ful
 # try <name> <seconds> <command...>: one way of starting Unreal, with its own folder of logs and files
 try() {
   N=$1; T=$2; shift 2; mkdir -p $O/$N; chmod -R a+rwX $O/$N
-  runuser -u ue4 -- env PERSON_OUT=$O/$N PRESETS="$PRESETS" timeout -k 30 $T "$@" > $O/$N/unreal.log 2>&1; R=$?
+  runuser -u ue4 -- env PERSON_OUT=$O/$N PRESETS="$PRESETS" PEOPLE="$PEOPLE" timeout -k 30 $T "$@" > $O/$N/unreal.log 2>&1; R=$?
   echo "== $N: ended with $R, crashes $(grep -cE 'Fatal error|Unhandled Exception|Caught signal' $O/$N/unreal.log)"; cat $O/$N/steps.txt 2>/dev/null
   rm -rf /work/project/Content
 }
@@ -19,6 +19,11 @@ P=/work/project/Person.uproject; S=/work/scripts/person.py
 export PRESETS=$UE/Engine/Plugins/MetaHuman/MetaHumanCharacter/Content/Optional/Presets
 ls -la $PRESETS > $O/presets.txt
 mkdir -p $O/headers; find $UE/Engine/Plugins/MetaHuman/MetaHumanCharacter/Source -name "*.h" | grep -E "MetaHumanCharacter(EditorSubsystem|Export.*|)\.h$|Texture" | xargs -I{} cp {} $O/headers/
-try person 9000 $B/UnrealEditor-Cmd $P -nullrhi $COMMON -ExecCmds="py $S"
-du -sh $O/person
+MEN="Bo Bruce Cameron Dominic Isaiah Jorge Kelvin Lorenzo Mateo Mikel Orlando Victor"
+export PEOPLE=
+try extras 1800 $B/UnrealEditor-Cmd $P -nullrhi $COMMON -ExecCmds="py $S"
+# Two people for every start of Unreal, because it never gives the memory back
+W=$(for f in $PRESETS/*.uasset; do n=$(basename $f .uasset); [[ " $MEN " == *" $n "* ]] || echo $n; done)
+i=0; for two in $(echo $W | xargs -n2 | tr ' ' ','); do export PEOPLE=$two; i=$((i+1)); try women$i 600 $B/UnrealEditor-Cmd $P -nullrhi $COMMON -ExecCmds="py $S"; done
+du -sh $O
 exit 0
