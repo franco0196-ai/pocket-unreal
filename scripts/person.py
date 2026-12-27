@@ -2,14 +2,13 @@
 
 Unreal must keep ticking between steps, because the skin is worked out in the background, so every step is a generator
 that yields the number of ticks to wait."""
-import array, os, shutil, time, traceback
+import os, re, shutil, time, traceback
 import unreal
 
 OUT = os.environ["PERSON_OUT"]
-PEOPLE = os.environ["PEOPLE"].split(",")
+PEOPLE = sorted(f[:-7] for f in os.listdir(os.environ["PRESETS"]) if f.endswith(".uasset"))
 # label, muscularity (-2.3 to 2.3), fat (-2.75 to 2.75)
-BODIES = [("-a", 0.6, -1.3), ("-b", 1.0, -1.5), ("-c", 1.4, -1.6)]
-HAIR = os.environ["HAIR"].split(",")
+BODIES = [("-own", None, None), ("-fit", 0.6, -1.0)]
 LIB = unreal.EditorAssetLibrary
 SUB = unreal.get_editor_subsystem(unreal.MetaHumanCharacterEditorSubsystem)
 T0 = time.time()
@@ -50,37 +49,6 @@ def export(asset, folder, name=None):
     return os.path.exists(file)
 
 
-def find(method):
-    """The engine's helper classes change names between versions, so look one up by what it can do."""
-    for n in dir(unreal):
-        c = getattr(unreal, n)
-        if hasattr(c, method):
-            return c
-    raise LookupError(method)
-
-
-SIZE = 1024
-GRID = {}
-
-
-def pixels(texture, file):
-    """A picture that only lives in memory has no PNG export, so read its colours one by one: SIZE x SIZE RGBA, 16-bit linear."""
-    sampler, lists = find("sample_texture2d_at_uv_positions"), find("convert_array_to_uv_list")
-    if not GRID:
-        note("notes/sampler.txt", sampler.sample_texture2d_at_uv_positions.__doc__)
-        GRID["rows"] = [lists.convert_array_to_uv_list([unreal.Vector2D((x + 0.5) / SIZE, (y + 0.5) / SIZE) for y in range(r, r + 64) for x in range(SIZE)])
-                        for r in range(0, SIZE, 64)]
-    out = array.array("H")
-    for uv in GRID["rows"]:
-        got = sampler.sample_texture2d_at_uv_positions(uv, texture, unreal.GeometryScriptSampleTextureOptions())
-        for c in find("convert_color_list_to_array").convert_color_list_to_array(got):
-            out.extend(min(65535, max(0, int(v * 65535 + 0.5))) for v in (c.r, c.g, c.b, c.a))
-    os.makedirs(os.path.dirname(f"{OUT}/{file}"), exist_ok=True)
-    with open(f"{OUT}/{file}", "wb") as f:
-        out.tofile(f)
-    return len(out) == SIZE * SIZE * 4
-
-
 def reshape(c, muscle, fat):
     """The same person with more or less muscle and fat, height kept."""
     goal = {"Muscularity": muscle, "Fat": fat}
@@ -95,23 +63,54 @@ def reshape(c, muscle, fat):
     SUB.commit_body_state(c)
 
 
+HAIR_WANT = re.compile("Pony|Bun|Braid|Updo|Tied|Slick|Back|Knot|Tail|Hair_[ML]_", re.I)
+
+
+def spent():
+    return sum(os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(OUT) for f in fs) / 1e6
+
+
 def extras():
-    """Hair, eyebrows, eyes, body skin and shorts that come with MetaHuman Creator."""
+    """What there is (a list), and hair, brows, lashes and garments as files."""
     reg = unreal.AssetRegistryHelpers.get_asset_registry()
     reg.scan_paths_synchronous(["/MetaHumanCharacter"], True)
+    found = [(str(a.package_name), str(a.asset_class_path.asset_name)) for a in reg.get_assets_by_path("/MetaHumanCharacter", True)]
+    note("content.txt", "\n".join(f"{k} {p}" for p, k in found))
+    yield 5
     n = 0
-    for a in reg.get_assets_by_path("/MetaHumanCharacter", True):
-        p, kind = str(a.package_name), str(a.asset_class_path.asset_name)
+    for p, kind in found:
         if kind not in ("Texture2D", "StaticMesh", "SkeletalMesh"):
             continue
         parts = p.split("/")
-        hair = "GroomAssets" in p and parts[-2] in HAIR and ("CardsAtlas" in p or p.endswith("CardsMesh_Group0_LOD0") or p.endswith("CardsMesh_Group0_LOD1"))
-        want = hair or "/Thumbnails/Hair/Hair_S" in p or "/Eye/Textures/T_" in p or "/Textures/Eyelashes/" in p \
-            or (p.endswith("_Body_BC") or p.endswith("_Chest_BC")) or ("DefaultGarment" in p and "Short" in p)
+        cards = "CardsAtlas" in p or p.endswith("CardsMesh_Group0_LOD0")
+        want = "/Thumbnails/" in p or ("DefaultGarment" in p and spent() < 1500) \
+            or ("GroomAssets" in p and cards and spent() < 1300 and (parts[-2].startswith(("Eyebrows", "Eyelashes")) or HAIR_WANT.search(parts[-2]))) \
+            or "/Textures/Eyelashes/" in p
         if want:
             n += bool(attempt("extra-" + parts[-1], lambda: export(unreal.load_asset(p), "extras/" + parts[-2])))
-    say("extra files:", n)
+            if n % 40 == 0:
+                unreal.SystemLibrary.collect_garbage()
+                yield 1
+    say("extra files:", n, f"{spent():.0f} MB")
     yield 5
+
+
+def cover(name):
+    """The little portrait every ready-made person carries inside their own file."""
+    src = os.environ["PRESETS"] + f"/{name}.uasset"
+    b = open(src, "rb").read()
+    for sig, end, ext in ((b"\x89PNG\r\n\x1a\n", b"IEND\xaeB`\x82", "png"), (b"\xff\xd8\xff", b"\xff\xd9", "jpg")):
+        i, k = b.find(sig), 0
+        while i >= 0 and k < 4:
+            j = b.find(end, i)
+            if j < 0:
+                break
+            os.makedirs(OUT + "/covers", exist_ok=True)
+            open(f"{OUT}/covers/{name}-{k}.{ext}", "wb").write(b[i:j + len(end)])
+            k, i = k + 1, b.find(sig, j)
+
+
+SEEN = set()
 
 
 def person(name):
@@ -122,6 +121,12 @@ def person(name):
         say(name, "could not be opened")
         return
     yield 30
+    attempt(name + "-cover", lambda: cover(name))
+    m = {str(b.get_editor_property("name")): b.get_editor_property("target_measurement") for b in SUB.get_body_constraints(c)}
+    say(name, {k: round(m[k], 2) for k in ("Masculine/Feminine", "Height", "Muscularity", "Fat") if k in m})
+    if m.get("Masculine/Feminine", 0) <= 0:
+        SUB.remove_object_to_edit(c)
+        return
     note(f"{name}/skin.txt", c.get_editor_property("skin_settings").export_text())
     attempt(name + "-eyes", lambda: note(f"{name}/eyes.txt", c.get_editor_property("eyes_settings").export_text()))
     attempt(name + "-body", lambda: note(f"{name}/body.txt", "\n".join(b.export_text() for b in SUB.get_body_constraints(c))))
@@ -138,7 +143,7 @@ def person(name):
         return sum(export(unreal.load_asset(a), name, "full" + label) for a in LIB.list_assets(f"/Game/Shape/{name}{label}", True)
                    if isinstance(unreal.load_asset(a), unreal.SkeletalMesh))
     for label, muscle, fat in BODIES:
-        attempt(f"{name}-reshape{label}", lambda: reshape(c, muscle, fat))
+        muscle is None or attempt(f"{name}-reshape{label}", lambda: reshape(c, muscle, fat))
         yield 10
         say(name, label, "shapes:", attempt(f"{name}-shape{label}", lambda: shape(label)))
         attempt(f"{name}-measure{label}", lambda: note(f"{name}/body{label}.txt", "\n".join(x.export_text() for x in SUB.get_body_constraints(c))))
@@ -149,12 +154,11 @@ def person(name):
 
     faces = dict(c.get_editor_property("synthesized_face_textures"))
     note(f"{name}/faces.txt", "\n".join(f"{k.name} {t and t.get_name()} {t and t.blueprint_get_size_x()}" for k, t in faces.items()))
-    for k, t in faces.items():
-        if t and ("BASECOLOR" == k.name or k.name in ("NORMAL", "CAVITY")):
-            say(name, "face", k.name, attempt(f"{name}-face-{k.name}", lambda: pixels(t, f"{name}/face-{k.name}.rgba16")))
-            yield 2
-    say(name, "skin pictures:", sum(bool(t and attempt(f"{name}-body-{k.name}", lambda: export(t, name, f"body-{k.name}")))
-                                    for k, t in dict(c.get_editor_property("body_textures")).items()))
+    k_ = c.get_editor_property("skin_settings").get_editor_property("skin").get_editor_property("body_texture_index")
+    if k_ not in SEEN:  # the body skins are shared, so each is saved once
+        SEEN.add(k_)
+        say(name, "skin pictures:", sum(bool(t and attempt(f"{name}-body-{k.name}", lambda: export(t, f"skin-{k_}", k.name)))
+                                        for k, t in dict(c.get_editor_property("body_textures")).items()))
     SUB.remove_object_to_edit(c)
     yield 60
 
@@ -168,10 +172,16 @@ def person(name):
 
 def everything():
     yield 60
+    docs = {n: {m: str(getattr(getattr(unreal, n), m).__doc__) for m in dir(getattr(unreal, n)) if m[0] != "_"}
+            for n in dir(unreal) if n.startswith("MetaHumanCharacter") and ("Subsystem" in n or "Library" in n or n == "MetaHumanCharacter")}
+    note("notes/docs.txt", "\n\n".join(f"{n}.{m}: {d}" for n, q in docs.items() for m, d in q.items()))
     for name in PEOPLE:
-        yield from person(name)
-    if os.environ.get("EXTRAS") == "1":
-        yield from extras()
+        try:
+            yield from person(name)
+        except Exception as e:
+            say("problem:", name, type(e).__name__)
+            note(f"problems/{name}.txt", traceback.format_exc())
+    yield from extras()
 
 
 work = everything()

@@ -62,8 +62,8 @@ jobs:
         if: always()
         run: |
           [ -f result.locked ] || exit 0
-          rm -rf /tmp/r && mkdir /tmp/r && split -b 45m -d result.locked /tmp/r/result.locked. && cd /tmp/r
-          git init -q -b results; git config user.name run; git config user.email run@localhost; F=-f
+          OUTB=$(jq -r '.results // "results"' run/request.json); rm -rf /tmp/r && mkdir /tmp/r && split -b 45m -d result.locked /tmp/r/result.locked. && cd /tmp/r
+          git init -q -b "$OUTB"; git config user.name run; git config user.email run@localhost; F=-f
           for f in result.locked.*; do
             git add "$f"; git commit -qm "Locked results of run $GITHUB_RUN_ID"
             timeout 300 git push -q $F "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY" results; F=
